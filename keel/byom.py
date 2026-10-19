@@ -1,0 +1,153 @@
+"""Module 0x07 — bring your own model: each user picks their model (and key) in a settings page.
+
+    settings page --> UserModels.save(user, {"provider", "model", "base_url", "api_key"})
+                         |-- key   --> KeyVault (encrypted on disk)
+                         `-- choice -> kept per user
+    chat          --> UserModels.gateway_for(user) --> the 0x02 Gateway, built from THAT user's choice
+
+Because every provider speaks our types (0x01), switching model changes ONE dict, not your agent.
+
+Write your code ONLY where it says  # YOUR CODE HERE  (delete the `raise` line below it).
+"""
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import re
+import socket
+import threading
+from urllib.parse import urlsplit
+
+from llm_kit import HttpTransport
+from keel.adapters import ADAPTERS
+from keel.gateway import Gateway, Provider
+
+# provider kind -> needs an API key?  default server URL
+KINDS = {
+    "openai": {"needs_key": True, "default_url": "https://api.openai.com"},
+    "anthropic": {"needs_key": True, "default_url": "https://api.anthropic.com"},
+    "ollama": {"needs_key": False, "default_url": "http://localhost:11434"},
+}
+
+
+class SettingsError(ValueError):
+    """Invalid settings. .errors lists EVERY problem so the page can show them all."""
+
+    def __init__(self, errors):
+        super().__init__("; ".join(errors))
+        self.errors = list(errors)
+
+
+def resolve(host):
+    """Given: DNS. host -> list of IP strings. The checks replace it with a fake one."""
+    return [info[4][0] for info in socket.getaddrinfo(host, None)]
+
+
+# =====================================================================================================
+# TASK 1 — reasoning models (Qwen3, DeepSeek-R1) think out loud
+#
+# split_thinking(text) -> (answer, reasoning)       both .strip()-ed
+#   "<think>I should greet.</think>\n\nHello!"   -> ("Hello!", "I should greet.")
+#   several <think>...</think> blocks            -> reasoning = their contents joined with "\n"
+#   "Hi <think>cut by max_tokens"  (never closed) -> ("Hi", "cut by max_tokens")
+#   no tags                                      -> (text.strip(), "")
+#   The user sees only the answer.
+# =====================================================================================================
+
+def split_thinking(text):  # TASK 0x07.1
+    # YOUR CODE HERE  (task 0x07.1)
+    raise NotImplementedError("task 0x07.1: write split_thinking in keel/byom.py")
+
+
+# =====================================================================================================
+# TASK 2 — the users' keys, encrypted on disk
+#
+# KeyVault(master_key, path=None)
+#   master_key: a Fernet key (from cryptography.fernet import Fernet; Fernet.generate_key()). It comes from an
+#               environment variable, NEVER from the vault file.
+#   path:       a JSON file holding {"<user>": {"<provider>": "<encrypted token>"}}, or None = memory only.
+#               Load it in __init__ if it exists; rewrite it after every put().
+#   put(user, provider, api_key)      encrypt with Fernet(master_key).encrypt(...) and store
+#   get(user, provider) -> the key (str) or None
+#   masked(user, provider) -> "****" + the last 4 characters, or None   (what the page shows: never the key)
+# =====================================================================================================
+
+class KeyVault:
+    def __init__(self, master_key, path=None):  # TASK 0x07.2
+        # YOUR CODE HERE  (task 0x07.2)
+        raise NotImplementedError("task 0x07.2: write KeyVault.__init__ in keel/byom.py")
+
+    def put(self, user, provider, api_key):  # TASK 0x07.2
+        # YOUR CODE HERE  (task 0x07.2)
+        raise NotImplementedError("task 0x07.2: write KeyVault.put in keel/byom.py")
+
+    def get(self, user, provider):  # TASK 0x07.2
+        # YOUR CODE HERE  (task 0x07.2)
+        raise NotImplementedError("task 0x07.2: write KeyVault.get in keel/byom.py")
+
+    def masked(self, user, provider):  # TASK 0x07.2
+        # YOUR CODE HERE  (task 0x07.2)
+        raise NotImplementedError("task 0x07.2: write KeyVault.masked in keel/byom.py")
+
+
+# =====================================================================================================
+# TASK 3 — never let a user point your server at your own network (SSRF)
+#
+# validate_endpoint(url, hosted, resolve=resolve) -> "scheme://host[:port]"  (host lower-case, no trailing "/")
+#   raise ValueError when:
+#     - the scheme isn't http or https, or there's no host
+#     - the URL has a user:password@ part, a path other than "" or "/", or a ?query
+#   and when hosted is True (YOUR server makes the call, from inside YOUR network):
+#     - the scheme isn't https (the key would travel unencrypted)
+#     - the host doesn't resolve, or ANY of resolve(host) is not a public address:
+#       ipaddress.ip_address(ip).is_global must be True. This blocks localhost, 10.x, 192.168.x and
+#       169.254.169.254 (the cloud "metadata" address that gives out the server's own credentials)
+#   hosted False = the app runs on the user's own machine next to their Ollama: only the URL-shape rules apply.
+# =====================================================================================================
+
+def validate_endpoint(url, hosted, resolve=resolve):  # TASK 0x07.3
+    # YOUR CODE HERE  (task 0x07.3)
+    raise NotImplementedError("task 0x07.3: write validate_endpoint in keel/byom.py")
+
+
+# =====================================================================================================
+# TASK 4 — each user's model
+#
+# UserModels(vault, clock, hosted=False, resolve=resolve, transport_factory=HttpTransport)
+#
+# save(user, settings) -> view(user)
+#   settings: {"provider": "openai"|"anthropic"|"ollama", "model": "...", "base_url": "..." (optional),
+#              "api_key": "..." (optional)}
+#   collect EVERY problem, then raise SettingsError(errors) once (nothing is saved):
+#     - provider not in KINDS                      -> "provider: ..."
+#     - model missing or empty                     -> "model: ..."
+#     - base_url (default: KINDS[provider]["default_url"]) fails validate_endpoint(url, hosted, resolve) -> "base_url: ..."
+#     - the provider needs a key, none is given AND none is in the vault for (user, provider) -> "api_key: ..."
+#   when valid: store the key in the vault if one was given, and remember
+#               {"provider", "model", "base_url": <the validated url>} for this user.
+# view(user) -> {"provider", "model", "base_url", "api_key": vault.masked(user, provider)}, or None
+# gateway_for(user) -> (Gateway, "default")
+#   providers = {"byom": Provider("byom", ADAPTERS[provider](), vault.get(user, provider))}
+#   routes    = {"default": [("byom", model)]}
+#   transport = transport_factory({"byom": base_url});  Gateway(providers, routes, transport, clock, max_attempts=2)
+#   no settings saved for this user -> raise LookupError("choose a model in the settings first")
+# =====================================================================================================
+
+class UserModels:
+    def __init__(self, vault, clock, hosted=False, resolve=resolve, transport_factory=HttpTransport):
+        self.vault, self.clock, self.hosted, self.resolve = vault, clock, hosted, resolve
+        self.transport_factory = transport_factory
+        self.choices = {}    # user -> {"provider", "model", "base_url"}
+
+    def save(self, user, settings):  # TASK 0x07.4
+        # YOUR CODE HERE  (task 0x07.4)
+        raise NotImplementedError("task 0x07.4: write UserModels.save in keel/byom.py")
+
+    def view(self, user):  # TASK 0x07.4
+        # YOUR CODE HERE  (task 0x07.4)
+        raise NotImplementedError("task 0x07.4: write UserModels.view in keel/byom.py")
+
+    def gateway_for(self, user):  # TASK 0x07.4
+        # YOUR CODE HERE  (task 0x07.4)
+        raise NotImplementedError("task 0x07.4: write UserModels.gateway_for in keel/byom.py")
