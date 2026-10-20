@@ -45,13 +45,83 @@ class OpenAIAdapter:
         return {"authorization": f"Bearer {api_key}", "content-type": "application/json"}
 
     def to_wire(self, req):  # TASK 0x01.1
-        # YOUR CODE HERE  (task 0x01.1)
-        raise NotImplementedError("task 0x01.1: write OpenAIAdapter.to_wire in keel/adapters.py")
+        """
+        must return:
+            {"model": req.model, "max_tokens": req.max_tokens, "messages": [...], "tools": [...] (only if req.tools)}
+            messages:
+                - req.system (if not empty) becomes the FIRST message: {"role": "system", "content": req.system}
+                - user:      {"role": "user", "content": text}
+                - assistant: {"role": "assistant", "content": text}  and, if it has tool calls, also
+                            "tool_calls": [{"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.args)}}]
+                - tool:      {"role": "tool", "tool_call_id": m.tool_call_id, "content": m.text}
+            tools: [{"type": "function", "function": {"name", "description", "parameters"}}]
+        """
+        messages = []
+        tools = []
+        if req.system:
+            messages.append({"role": "system", "content": req.system})
+        for m in req.messages:
+            if m.role == "user":
+                messages.append({"role": "user", "content": m.text})
+            elif m.role == "assistant":
+                new_m = {"role": "assistant", "content": m.text}
+                if m.tool_calls:
+                    new_m["tool_calls"] = [{"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.args)}} for c in m.tool_calls]
+                messages.append(new_m)
+            elif m.role == "tool":
+                messages.append({"role": "tool", "tool_call_id": m.tool_call_id, "content": m.text})
+
+        for t in req.tools:
+            tools.append({"type": "function",
+                          "function": {
+                                "name": t.name,
+                                "description": t.description,
+                                "parameters": t.parameters
+                          }})
+
+        body =  {
+            "model": req.model,
+            "max_tokens": req.max_tokens,
+            "messages": messages,
+        }
+        if tools:
+            body["tools"] = tools
+        return body
 
     def from_wire(self, body):  # TASK 0x01.1
-        # YOUR CODE HERE  (task 0x01.1)
-        raise NotImplementedError("task 0x01.1: write OpenAIAdapter.from_wire in keel/adapters.py")
+        """
+        from_wire(body): the answer is in body["choices"][0]
+        text        = message["content"] or ""          (it is None when the model only calls tools)
+        tool_calls  = arguments arrive as a JSON STRING -> json.loads them
+        stop_reason = finish_reason: "stop" -> END_TURN, "tool_calls" -> TOOL_USE, "length" -> MAX_TOKENS
+        tokens      = body["usage"]["prompt_tokens"], body["usage"]["completion_tokens"]
+        model       = body["model"], provider = "openai"
+        """
 
+        message = body["choices"][0]
+        tool_calls = []
+
+        finish_reason = message['finish_reason']
+        if finish_reason == "stop":
+            stop_reason = END_TURN
+        elif finish_reason == "tool_calls":
+            stop_reason = TOOL_USE
+        elif finish_reason == "length":
+            stop_reason = MAX_TOKENS
+        else:
+            raise ValueError(f"Unknown finish_reason {finish_reason}")
+        if "content" in message["message"]:
+            text = message["message"]["content"]
+        else:
+            text = None
+
+        for call in message["message"].get("tool_calls") or []:
+            tool_calls.append(ToolCall(call["id"], call["function"]["name"], args= json.loads(call["function"]["arguments"])))
+        if text:
+            return LLMResponse(text=text, tool_calls = tool_calls, stop_reason=stop_reason, input_tokens=body["usage"]["prompt_tokens"], output_tokens=body["usage"]["completion_tokens"], model=body["model"], provider="openai" )
+        else:
+            return LLMResponse(text="", tool_calls=tool_calls, stop_reason=stop_reason, input_tokens=body["usage"]["prompt_tokens"], output_tokens=body["usage"]["completion_tokens"], model=body["model"], provider="openai")
+        
 
 # =====================================================================================================
 # TASK 2 — Anthropic  (POST /v1/messages)
