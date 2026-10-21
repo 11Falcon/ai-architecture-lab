@@ -39,7 +39,6 @@ class Provider:
 #   4. return provider.adapter.from_wire(json.loads(raw))
 # =====================================================================================================
 def call_once(transport, provider, model, req, timeout_s=30.0):  # TASK 0x02.1
-    # YOUR CODE HERE  (task 0x02.1)
     body = provider.adapter.to_wire(req)
     body["model"] = model
     try:
@@ -70,12 +69,12 @@ def with_retries(fn, clock, max_attempts=3, base_delay_s=0.5):  # TASK 0x02.2
     while attempt <= max_attempts:
         try:
             return fn()
-        except Exception as e:
-            if isinstance(e, LLMError) and e.retryable and attempt != max_attempts:
+        except LLMError  as e:
+            if e.retryable and attempt != max_attempts:
                 clock.sleep(base_delay_s * 2 ** (attempt - 1))
                 attempt += 1
             else:
-                raise e
+                raise 
 
 
 
@@ -102,8 +101,21 @@ class Gateway:
         self.transport, self.clock, self.max_attempts = transport, clock, max_attempts
 
     def complete(self, req):  # TASK 0x02.3
-        # YOUR CODE HERE  (task 0x02.3)
-        raise NotImplementedError("task 0x02.3: write Gateway.complete in keel/gateway.py")
+        remember_error = []
+        if req.model not in self.routes:
+            raise ModelNotFound(f"Unknown model alias: {req.model}")
+        for (provider_name, model) in self.routes[req.model]:
+            try :
+                resp = with_retries(
+                    lambda: call_once(self.transport, self.providers[provider_name], model, req),
+                        self.clock,
+                        self.max_attempts)
+                resp.provider = provider_name
+                return resp
+            except LLMError as e:
+                remember_error.append(e)
+        raise remember_error[-1]
+
 
 
 # =====================================================================================================
