@@ -152,13 +152,106 @@ class AnthropicAdapter:
         return {"x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
 
     def to_wire(self, req):  # TASK 0x01.2
-        # YOUR CODE HERE  (task 0x01.2)
-        raise NotImplementedError("task 0x01.2: write AnthropicAdapter.to_wire in keel/adapters.py")
+        """
+        to_wire(req) must return:
+          {"model", "max_tokens", "messages": [...], "system": req.system (only if not empty), "tools": [...] (only if req.tools)}
+          Anthropic messages hold a LIST of content blocks:
+            - user:      {"role": "user", "content": [{"type": "text", "text": text}]}
+            - assistant: {"role": "assistant", "content": [{"type": "text", "text": text} (only if text),
+                                                           {"type": "tool_use", "id", "name", "input": args} for each call]}
+            - tool:      a USER message: {"role": "user", "content": [{"type": "tool_result", "tool_use_id": m.tool_call_id,
+                                                                       "content": m.text}]}
+          RULE: two messages in a row with the same role are NOT allowed -> merge them (append the blocks
+                to the previous message). That happens with 2 tool results, or a tool result then a user message.
+          tools: [{"name", "description", "input_schema": parameters}]
+#
+        """
+        messages = []
+        tools = []
+        previous_role = None
+        for m in req.messages:
+            if m.role == "user":
+                if previous_role == "user":
+                    messages[-1]["content"].append({"type": "text", "text": m.text})
+                else:
+                    messages.append({"role": "user", "content": [{"type": "text", "text": m.text}]})
+                previous_role = "user"
+            elif m.role == "assistant":
+                if previous_role == "assistant":
+                    previous = messages[-1]
+                    if m.text:
+                        previous["content"].append({
+                            "type": "text",
+                            "text": m.text})
+                    for c in m.tool_calls:
+                        previous["content"].append({"type": "tool_use", "id": c.id, "name": c.name, "input": c.args})
+                else:
+                    if m.text:
+                        messages.append({"role": "assistant", "content": [{"type": "text", "text": m.text}]})
+                    else:
+                        messages.append({"role": "assistant", "content": []})
+                    for c in m.tool_calls:
+                        messages[-1]["content"].append({"type": "tool_use", "id": c.id, "name": c.name, "input": c.args})
+                previous_role = "assistant"
+            elif m.role == "tool":
+                if previous_role == "user":
+                    messages[-1]["content"].append({"type": "tool_result", "tool_use_id": m.tool_call_id, "content": m.text})
+                else:
+                    messages.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": m.tool_call_id, "content": m.text}]})
+                previous_role = "user"
+
+        for tool in req.tools:
+            tools.append({"name": tool.name,
+                          "description": tool.description,
+                          "input_schema": tool.parameters})
+            
+        body = {"model": req.model,
+                "max_tokens": req.max_tokens,
+                "messages": messages
+        }
+        if req.system:
+            body["system"] = req.system
+        if tools:
+            body["tools"] = tools
+        return body
 
     def from_wire(self, body):  # TASK 0x01.2
-        # YOUR CODE HERE  (task 0x01.2)
-        raise NotImplementedError("task 0x01.2: write AnthropicAdapter.from_wire in keel/adapters.py")
+        """
+        from_wire(body):
+          text        = all blocks with type "text" joined with ""
+          tool_calls  = blocks with type "tool_use": ToolCall(block["id"], block["name"], block["input"])  (already a dict)
+          stop_reason = body["stop_reason"]: "end_turn" -> END_TURN, "tool_use" -> TOOL_USE, "max_tokens" -> MAX_TOKENS
+          tokens      = body["usage"]["input_tokens"], body["usage"]["output_tokens"];  provider = "anthropic"
+        """
 
+        text = ""
+        tool_calls = []
+
+        for block in body["content"]:
+            if block["type"] == "text":
+                text += block["text"]
+            elif block["type"] == "tool_use":
+                tool_calls.append(ToolCall(id=block["id"], name=block["name"], args=block['input']))
+        stop = body["stop_reason"]
+        if stop == "end_turn":
+            stop_reason = END_TURN
+        elif stop == "tool_use":
+            stop_reason = TOOL_USE
+        elif stop == "max_tokens":
+            stop_reason = MAX_TOKENS
+        else:
+            raise ValueError(f"Unknown finish_reason {stop}")
+        return LLMResponse(
+            text=text,
+            tool_calls=tool_calls,
+            stop_reason= stop_reason,
+            input_tokens= body["usage"]["input_tokens"],
+            output_tokens=body['usage']["output_tokens"],
+            model=body["model"],
+            provider= "anthropic"
+        )
+        
+    
 
 # =====================================================================================================
 # TASK 3 — Ollama: your local model, e.g. Qwen3  (POST /api/chat)
@@ -186,12 +279,76 @@ class OllamaAdapter:
         return {"content-type": "application/json"}
 
     def to_wire(self, req):  # TASK 0x01.3
-        # YOUR CODE HERE  (task 0x01.3)
-        raise NotImplementedError("task 0x01.3: write OllamaAdapter.to_wire in keel/adapters.py")
+        """
+        to_wire(req) must return:
+            {"model", "messages": [...], "stream": False, "options": {"num_predict": req.max_tokens}, "tools": [...] (only if req.tools)}
+                - "stream": False is REQUIRED (Ollama streams by default)
+                - max_tokens goes in options.num_predict
+                - messages: like OpenAI (system first, user, assistant), EXCEPT
+                    assistant tool calls: [{"function": {"name": c.name, "arguments": c.args}}]   <- a dict, no id
+                    tool results:         {"role": "tool", "content": m.text, "tool_name": m.name}
+                "
+                    messages:
+                                    - req.system (if not empty) becomes the FIRST message: {"role": "system", "content": req.system} done
+                                    - user:      {"role": "user", "content": text}
+                                    - assistant: {"role": "assistant", "content": text}  and, if it has tool calls, also
+                                                "tool_calls": [{"function": {"name": c.name, "arguments": c.args}}]
+                                    - tool:      {"role": "tool", "content": m.text, "tool_name": m.name}
+                    tools: [{"type": "function", "function": {"name", "description", "parameters"}}]
+                "
+                - tools: same format as OpenAI
+        """
+        messages = []
+        if req.system:
+            messages.append({"role": "system", "content": req.system})
+        for m in req.messages:
+            if m.role == "user":
+                messages.append({"role": "user", "content": m.text})
+            elif m.role == "assistant":
+                ms = {"role": "assistant", "content": m.text}
+                if m.tool_calls:
+                    calls = []
+                    for c in m.tool_calls:
+                        calls.append({"function": {"name": c.name, "arguments": c.args}})
+                    ms["tool_calls"] = calls
+                messages.append(ms)
+            elif m.role == "tool":
+                messages.append({"role": "tool", "content": m.text, "tool_name": m.name})
+
+        tools = []
+        for tool in req.tools:
+            tools.append({"type": "function", "function": {"name": tool.name, "description": tool.description, "parameters": tool.parameters}})
+        body = {
+            "model": req.model,
+            "messages": messages,
+            "stream": False,
+            "options": {"num_predict": req.max_tokens},
+        }
+        if tools :
+            body["tools"] = tools
+        return body
 
     def from_wire(self, body):  # TASK 0x01.3
-        # YOUR CODE HERE  (task 0x01.3)
-        raise NotImplementedError("task 0x01.3: write OllamaAdapter.from_wire in keel/adapters.py")
+        """
+        from_wire(body):
+          text = body["message"]["content"];  tool calls in body["message"].get("tool_calls") (arguments already a dict)
+          Ollama gives NO ids: invent one per call, f"call_{i}_{name}" (i = position)
+          stop_reason: TOOL_USE if there are tool calls, else done_reason "length" -> MAX_TOKENS, anything else -> END_TURN
+          tokens = body.get("prompt_eval_count", 0), body.get("eval_count", 0);  provider = "ollama"
+        """
+        text = body["message"].get("content") or ""
+        tool_calls = body["message"].get("tool_calls")
+        calls = []
+        if tool_calls:
+            stop_reason = TOOL_USE
+            for i, call in enumerate(tool_calls):
+                calls.append(ToolCall(id=f"call_{i}_{call['function']['name']}", name=call['function']['name'], args=call['function']["arguments"]))
+        elif body.get("done_reason") == "length":
+            stop_reason = MAX_TOKENS
+        else:
+            stop_reason = END_TURN
+
+        return LLMResponse(text=text, tool_calls=calls,stop_reason=stop_reason, input_tokens=body.get("prompt_eval_count", 0), output_tokens=body.get("eval_count", 0),model=body["model"], provider="ollama")
 
 
 ADAPTERS = {"openai": OpenAIAdapter, "anthropic": AnthropicAdapter, "ollama": OllamaAdapter}
