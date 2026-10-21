@@ -41,7 +41,19 @@ class Provider:
 
 def call_once(transport, provider, model, req, timeout_s=30.0):  # TASK 0x02.1
     # YOUR CODE HERE  (task 0x02.1)
-    raise NotImplementedError("task 0x02.1: write call_once in keel/gateway.py")
+    body = provider.adapter.to_wire(req)
+    body["model"] = model
+    try:
+        status, headers, raw = transport.send(provider.name, provider.adapter.path, body, provider.adapter.headers(provider.api_key), timeout_s)
+    except TimeoutError as e:
+        raise Timeout(f"Request timed out: {e}") from e
+    except ConnectionError as e:
+        raise Overloaded(f"Connection failed: {e}") from e
+
+    if status != 200:
+        raise error_for(status)
+    return provider.adapter.from_wire(json.loads(raw))
+
 
 
 # =====================================================================================================
