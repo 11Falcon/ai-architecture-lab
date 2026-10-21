@@ -364,4 +364,13 @@ ADAPTERS = {"openai": OpenAIAdapter, "anthropic": AnthropicAdapter, "ollama": Ol
 
 def error_for(status):  # TASK 0x01.4
     # YOUR CODE HERE  (task 0x01.4)
-    raise NotImplementedError("task 0x01.4: write error_for in keel/adapters.py")
+    if status in {401, 403}:
+        return AuthError(f"HTTP {status}")
+    elif status == 404:
+        return ModelNotFound(f"HTTP {status}")
+    elif status == 429:
+        return RateLimited(f"HTTP {status}")
+    elif 500 <= status <= 529:
+        return Overloaded(f"HTTP {status}")
+    else:
+        return InvalidRequest(f'HTTP {status}')
