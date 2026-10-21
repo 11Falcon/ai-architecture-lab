@@ -38,7 +38,6 @@ class Provider:
 #   3. status != 200 -> raise error_for(status)
 #   4. return provider.adapter.from_wire(json.loads(raw))
 # =====================================================================================================
-
 def call_once(transport, provider, model, req, timeout_s=30.0):  # TASK 0x02.1
     # YOUR CODE HERE  (task 0x02.1)
     body = provider.adapter.to_wire(req)
@@ -67,8 +66,17 @@ def call_once(transport, provider, model, req, timeout_s=30.0):  # TASK 0x02.1
 # =====================================================================================================
 
 def with_retries(fn, clock, max_attempts=3, base_delay_s=0.5):  # TASK 0x02.2
-    # YOUR CODE HERE  (task 0x02.2)
-    raise NotImplementedError("task 0x02.2: write with_retries in keel/gateway.py")
+    attempt = 1
+    while attempt <= max_attempts:
+        try:
+            return fn()
+        except Exception as e:
+            if isinstance(e, LLMError) and e.retryable and attempt != max_attempts:
+                clock.sleep(base_delay_s * 2 ** (attempt - 1))
+                attempt += 1
+            else:
+                raise e
+
 
 
 # =====================================================================================================
