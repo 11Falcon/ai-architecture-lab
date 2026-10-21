@@ -128,5 +128,7 @@ class Gateway:
 # =====================================================================================================
 
 def cost_usd(resp, prices):  # TASK 0x02.4
-    # YOUR CODE HERE  (task 0x02.4)
-    raise NotImplementedError("task 0x02.4: write cost_usd in keel/gateway.py")
+    if  prices.get(resp.model, "") == "":
+        return 0.0 
+    price = resp.input_tokens * prices[resp.model]["input"] / 1e6 + resp.output_tokens * prices[resp.model]['output']/1e6
+    return price
