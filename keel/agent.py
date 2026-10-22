@@ -38,10 +38,42 @@ class Tool:
 #     wrong type -> f"{key}: expected {type}"
 #   - if the property has "enum" and the value isn't in it -> f"{key}: must be one of {enum}"
 # =====================================================================================================
-
+type_transform = {
+    "string": str,
+    "integer": int,
+    "number": (int, float),
+    "boolean": bool,
+}
 def validate_args(schema, args):  # TASK 0x03.1
-    # YOUR CODE HERE  (task 0x03.1)
-    raise NotImplementedError("task 0x03.1: write validate_args in keel/agent.py")
+    list_errors = []
+    if not isinstance(args, dict):
+        return ["arguments must be an object"]
+    
+    for name in schema.get('required', []):
+        if name not in args:
+            list_errors.append(f"missing: {name}")
+
+    if schema.get("additionalProperties") == False:
+        keys = args.keys()
+        for key in keys:
+            if key not in schema["properties"]:
+                list_errors.append(f"unexpected: {key}")
+
+    for key in schema["properties"]:
+        if key not in args:
+            continue
+        t = schema["properties"][key]["type"]
+        the_type = type_transform.get(t)
+        if the_type:
+            if t in ("integer", "number") and isinstance(args[key], bool):
+                list_errors.append(f"{key}: expected {t}")
+            elif not isinstance(args[key], the_type):
+                list_errors.append(f"{key}: expected {t}")
+            elif "enum" in schema["properties"][key] and not args[key] in schema["properties"][key]["enum"]:
+                list_errors.append(f"{key}: must be one of {schema['properties'][key]['enum']}")
+        else:
+            list_errors.append(f"{key}: expected {t}")            
+    return list_errors
 
 
 # =====================================================================================================
