@@ -89,9 +89,20 @@ def validate_args(schema, args):  # TASK 0x03.1
 # =====================================================================================================
 
 def execute(tools, call):  # TASK 0x03.2
-    # YOUR CODE HERE  (task 0x03.2)
-    raise NotImplementedError("task 0x03.2: write execute in keel/agent.py")
-
+    tool = tools.get(call.name)
+    if tool is None:
+        text =  f"error: unknown tool {call.name}"
+        return Message(role="tool", text=text, tool_call_id=call.id, name=call.name)
+    errors = validate_args(tool.parameters, call.args)
+    if errors != []:
+        text = "error: " + "; ".join(errors)
+        return Message(role="tool", text=text, tool_call_id=call.id, name=call.name)
+    try:
+        text = str(tools[call.name].fn(**call.args))
+        return Message(role="tool", text=text, tool_call_id=call.id, name=call.name)
+    except Exception as e:
+        text =  f"error: {e}"
+        return Message(role="tool", text=text, tool_call_id=call.id, name=call.name)
 
 # =====================================================================================================
 # TASK 3 — the agent loop
