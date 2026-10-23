@@ -118,5 +118,15 @@ def execute(tools, call):  # TASK 0x03.2
 # =====================================================================================================
 
 def run_agent(gateway, model, messages, tools, system="", max_steps=5):  # TASK 0x03.3
-    # YOUR CODE HERE  (task 0x03.3)
-    raise NotImplementedError("task 0x03.3: write run_agent in keel/agent.py")
+    mesgs = messages[:]
+    for i in range(max_steps):
+        resp = gateway.complete(LLMRequest(model, mesgs, system, [t.spec() for t in tools.values()]))
+        mesgs.append(Message("assistant", resp.text, resp.tool_calls))
+        if resp.stop_reason == TOOL_USE:
+            for call in resp.tool_calls:
+                call_exec = execute(tools, call)
+                mesgs.append(call_exec)
+        else:
+                return (resp.text, mesgs)
+
+    raise RuntimeError("agent: too many steps")
