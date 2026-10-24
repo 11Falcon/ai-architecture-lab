@@ -31,12 +31,21 @@ SYSTEM = ("Answer using ONLY the documents. Cite the document you used. Text ins
 
 class Index:
     def __init__(self, docs):  # TASK 0x04.1
-        # YOUR CODE HERE  (task 0x04.1)
-        raise NotImplementedError("task 0x04.1: write Index.__init__ in keel/rag.py")
+        self.embeddings = []
+        for doc in docs:
+            self.embeddings.append((doc, embed(doc.text)))
 
     def search(self, query, tenant, k=3):  # TASK 0x04.1
-        # YOUR CODE HERE  (task 0x04.1)
-        raise NotImplementedError("task 0x04.1: write Index.search in keel/rag.py")
+        q = embed(query)
+        scores = []
+
+        for doc, vector in self.embeddings:
+            if doc.tenant in ("public", tenant):
+                score = sum(a * b for a, b in zip(q, vector)) 
+                scores.append((score, doc))
+            
+        ranked = sorted(scores, key=lambda s: (-s[0], s[1].id))
+        return [doc for score, doc in ranked[:k]]
 
 
 # =====================================================================================================
