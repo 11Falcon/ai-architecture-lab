@@ -59,9 +59,18 @@ class Index:
 #     (count_tokens comes from llm_kit; skip it whole, never cut a document in the middle)
 # =====================================================================================================
 
-def build_context(docs, max_tokens):  # TASK 0x04.2
-    # YOUR CODE HERE  (task 0x04.2)
-    raise NotImplementedError("task 0x04.2: write build_context in keel/rag.py")
+def build_context(docs, max_tokens):
+    def transform(d):
+        T = d.text.replace("<", "&lt;")
+        T = T.replace(">", "&gt;")
+        return f"<document id=\"{d.id}\">{T}</document>"
+    result = ''
+    for doc in docs:
+        transf_doc = transform(doc) + "\n"
+        if count_tokens(result + transf_doc) <= max_tokens:
+            result += transf_doc 
+
+    return result[: -1]
 
 
 # =====================================================================================================
