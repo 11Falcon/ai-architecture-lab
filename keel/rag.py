@@ -86,5 +86,11 @@ def build_context(docs, max_tokens):
 # =====================================================================================================
 
 def answer(gateway, model, question, index, tenant, k=3, max_context_tokens=1500):  # TASK 0x04.3
-    # YOUR CODE HERE  (task 0x04.3)
-    raise NotImplementedError("task 0x04.3: write answer in keel/rag.py")
+    docs = index.search(question, tenant, k)
+    context = build_context(docs, max_context_tokens)
+    resp = gateway.complete(LLMRequest(model, [Message("user", f"{context}\n\nQuestion: {question}")], SYSTEM))
+    given = [d.id for d in docs]
+    sources = [i for i in re.findall(r"\[doc:([^\]]+)\]", resp.text) if i in given]
+    A = resp.text
+    return {"answer": A, "sources": sources}
+   
