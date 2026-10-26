@@ -55,13 +55,33 @@ class KeyStore:
 # =====================================================================================================
 
 class RateLimiter:
-    def __init__(self, rate_per_s, burst, clock):  # TASK 0x05.2
+    def __init__(self, rate_per_s, burst, clock): 
         # YOUR CODE HERE  (task 0x05.2)
-        raise NotImplementedError("task 0x05.2: write RateLimiter.__init__ in keel/api.py")
+        self.burst = burst
+        self.buckets = {}
+        self.rate_per_s = rate_per_s
+        self.clock = clock
+        self.lock = threading.Lock()
 
-    def allow(self, user):  # TASK 0x05.2
-        # YOUR CODE HERE  (task 0x05.2)
-        raise NotImplementedError("task 0x05.2: write RateLimiter.allow in keel/api.py")
+
+    def allow(self, user): 
+        with self.lock:
+            now = self.clock.now()
+
+            if user not in self.buckets:
+                self.buckets[user] = (self.burst, now)
+
+            tokens, last_time = self.buckets[user]
+
+            passed_time = now - last_time
+
+            tokens = min(self.burst, tokens + passed_time * self.rate_per_s)
+            Allowed = tokens >= 1
+            if Allowed:
+                tokens -= 1
+            self.buckets[user] = (tokens , now)
+            return Allowed
+
 
 
 # =====================================================================================================
