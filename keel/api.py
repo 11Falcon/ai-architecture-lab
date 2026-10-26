@@ -27,20 +27,23 @@ from keel.types import LLMError, LLMRequest, Message
 #   compare hashes with hmac.compare_digest (constant time: no timing attack), never with ==
 # =====================================================================================================
 
-def hash_key(key):  # TASK 0x05.1
-    # YOUR CODE HERE  (task 0x05.1)
-    raise NotImplementedError("task 0x05.1: write hash_key in keel/api.py")
+def hash_key(key):
+    return "sha256:" + hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
 class KeyStore:
     def __init__(self, entries):
         self.entries = dict(entries)
 
-    def user_for(self, presented_key):  # TASK 0x05.1
-        # YOUR CODE HERE  (task 0x05.1)
-        raise NotImplementedError("task 0x05.1: write KeyStore.user_for in keel/api.py")
+    def user_for(self, presented_key): 
+        if not presented_key:
+            return None
+        presented_hash = hash_key(presented_key)
 
-
+        for stored_hash, user in self.entries.items():
+            if hmac.compare_digest(stored_hash, presented_hash):
+                return user
+        return None
 # =====================================================================================================
 # TASK 2 — a rate limit per user (token bucket)
 #
