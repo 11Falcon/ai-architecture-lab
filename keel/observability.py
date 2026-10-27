@@ -24,8 +24,13 @@ import threading
 # =====================================================================================================
 
 def log_line(event, **fields):  # TASK 0x06.1
-    # YOUR CODE HERE  (task 0x06.1)
-    raise NotImplementedError("task 0x06.1: write log_line in keel/observability.py")
+    for field, value in fields.items():
+        if any(word in field.lower() for word in ("key", "token", "secret", "password")):
+            fields[field] = "***"
+        elif isinstance(value, str):
+            fields[field] = re.sub(r"sk-[A-za-z0-9_-]{8,}", "sk-***", value)
+    data = {"event": event, **fields}
+    return json.dumps(data, sort_keys=True)
 
 
 # =====================================================================================================
@@ -48,20 +53,62 @@ BUCKETS = (0.1, 0.5, 1.0, 2.0, 5.0)
 
 class Metrics:
     def __init__(self):  # TASK 0x06.2
+        self.counter = {}
+        self.histograms = {}
+        self.lock = threading.Lock()
         # YOUR CODE HERE  (task 0x06.2)
         raise NotImplementedError("task 0x06.2: write Metrics.__init__ in keel/observability.py")
 
     def inc(self, name, **labels):  # TASK 0x06.2
-        # YOUR CODE HERE  (task 0x06.2)
-        raise NotImplementedError("task 0x06.2: write Metrics.inc in keel/observability.py")
+        label_tuple = tuple(sorted(labels.items()))
+        key = (name, label_tuple)
+        with self.lock:
+            self.counter[key] = self.counter.get(key, 0) + 1
 
     def observe(self, name, seconds):  # TASK 0x06.2
-        # YOUR CODE HERE  (task 0x06.2)
-        raise NotImplementedError("task 0x06.2: write Metrics.observe in keel/observability.py")
+        with self.lock:
+            if name not in self.histograms:
+                self.histograms[name] = {
+                    "count": 0, 
+                    "sum": 0.0,
+                    "buckets": {bound: 0 for bound in BUCKETS}
+                }
+
+            histogram = self.histograms[name]
+            histogram["count"] += 1
+            histogram["sum"] += seconds
+
+            for bound in BUCKETS:
+                if seconds <= bound:
+                    histogram['buckets'][bound] += 1
+
 
     def render(self):  # TASK 0x06.2
-        # YOUR CODE HERE  (task 0x06.2)
-        raise NotImplementedError("task 0x06.2: write Metrics.render in keel/observability.py")
+        with self.lock:
+            lines = []
+
+            for (name, label_tuple), count in sorted(self.counter.items()):
+                if label_tuple:
+                    labels = ",".join(
+                        f'{key}="{value}"'
+                        for key, value in label_tuple
+                    )
+                    lines.append(f"{name}{{{labels}}} {count}")
+                else:
+                    lines.append(f"{name} {count}")
+
+            for name, histogram in sorted(self.histograms.items()):
+                for bound in BUCKETS:
+                    count = histogram["buckets"][bound]
+                    lines.append(
+                        f'{name}_bucket{{le="{bound}"}} {count}'
+                    )
+                lines.append(
+                    f'{name}_bucket{{le="+Inf"}} {histogram["count"]}'
+                )
+                lines.append(f'{name}_count {histogram["count"]}')
+                lines.append(f'{name}_sum {histogram["sum"]:g}')
+        return "\n".join(lines) + ("\n" if lines else "")
 
 
 # =====================================================================================================

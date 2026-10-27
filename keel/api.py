@@ -56,7 +56,6 @@ class KeyStore:
 
 class RateLimiter:
     def __init__(self, rate_per_s, burst, clock): 
-        # YOUR CODE HERE  (task 0x05.2)
         self.burst = burst
         self.buckets = {}
         self.rate_per_s = rate_per_s
@@ -106,9 +105,60 @@ class App:
         self._server = None
 
     def handle(self, method, path, headers, body):  # TASK 0x05.3
-        # YOUR CODE HERE  (task 0x05.3)
-        raise NotImplementedError("task 0x05.3: write App.handle in keel/api.py")
+        headers = {key.lower(): value for key, value in headers.items()}
 
+        def respond(status, data):
+            response_headers = {"content-type": "application/json"}
+            response_body = json.dumps(data).encode("utf-8")
+            return status, response_headers, response_body
+        
+        method = method.upper()
+
+        if method == "GET" and path == "/healthz":
+            return respond(200, {"status": "ok"})
+
+        if path != "/v1/chat":
+            return respond(404, {"error": "not found"})
+
+        if method != "POST":
+            return respond(405, {"error": "method not allowed"})
+        authorization =  headers.get("authorization", "")
+        parts = authorization.split()
+
+        if len(parts) != 2 or parts[0].lower() != "bearer":
+            return respond(401, {"error": "invalid API key"})
+        user = self.keys.user_for(parts[1])
+        if user is None:
+            return respond(401, {"error": "invalid API key"})
+
+        if not self.limiter.allow(user):
+            return respond(429, {"error": "rate limited"})
+
+        try:
+            payload = json.loads(body)
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+            return respond(400, {"error": "invalid JSON"})
+
+        if not isinstance(payload, dict):
+            return respond(400, {"error": "body must be json object"})
+
+        message = payload.get("message")
+
+        if not isinstance(message, str) or not message.strip():
+            return respond(400, {"error": "message must be non-empty string"})
+
+        request = LLMRequest(self.model, [Message("user", message)])
+        try:
+            resp = self.gateway.complete(request)
+        except LLMError:
+            return respond(502, {"error":"model call failed"})
+
+        return respond(200, {
+            "answer": resp.text,
+            "model": resp.model,
+            "provider": resp.provider
+        })
+    
     def serve(self, host="127.0.0.1", port=0):
         """Run handle() behind a real HTTP server in a background thread. Returns the base URL."""
         self._server = serve(self.handle, host, port)
