@@ -56,8 +56,7 @@ class Metrics:
         self.counter = {}
         self.histograms = {}
         self.lock = threading.Lock()
-        # YOUR CODE HERE  (task 0x06.2)
-        raise NotImplementedError("task 0x06.2: write Metrics.__init__ in keel/observability.py")
+
 
     def inc(self, name, **labels):  # TASK 0x06.2
         label_tuple = tuple(sorted(labels.items()))
@@ -121,5 +120,12 @@ class Metrics:
 # =====================================================================================================
 
 def percentile(values, p):  # TASK 0x06.3
-    # YOUR CODE HERE  (task 0x06.3)
-    raise NotImplementedError("task 0x06.3: write percentile in keel/observability.py")
+    if values == []:
+        raise ValueError("Empty list")
+    
+    values = sorted(values)
+    rank = math.ceil(p / 100 * len(values))
+    if p == 0 or rank == 1:
+        return values[0]
+    return values[rank - 1]
+   
