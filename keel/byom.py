@@ -56,8 +56,25 @@ def resolve(host):
 # =====================================================================================================
 
 def split_thinking(text):  # TASK 0x07.1
-    # YOUR CODE HERE  (task 0x07.1)
-    raise NotImplementedError("task 0x07.1: write split_thinking in keel/byom.py")
+    answer, reasoning = "", ""
+    start = text.find("<think>")
+    end = 0
+    if start < 0:
+        return (text.strip(), "")
+    if start > 0:
+        answer += text[: start].strip() + " "
+    while start >= 0:
+        end = text.find("</think>", start)
+        if end < 0:
+            reasoning += text[start + len("<think>"): ]
+            return (answer.strip(), reasoning.strip())
+        reasoning += text[start + len("<think>"): end].strip() + "\n"
+        start = text.find("<think>", start + len("<think>"))
+        if start > end:
+            answer += text[end + len("</think>"): start].strip() + " "
+    answer += text[end + len("</think>"): ].strip()
+
+    return (answer.strip(), reasoning.strip())
 
 
 # =====================================================================================================

@@ -119,7 +119,7 @@ class Metrics:
 #   Example: [1, 2, 3, ..., 100], p=95 -> 95.
 # =====================================================================================================
 
-def percentile(values, p):  # TASK 0x06.3
+def percentile(values, p):
     if values == []:
         raise ValueError("Empty list")
     
