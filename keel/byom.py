@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from llm_kit import HttpTransport
 from keel.adapters import ADAPTERS
 from keel.gateway import Gateway, Provider
-
+from cryptography.fernet import Fernet
 # provider kind -> needs an API key?  default server URL
 KINDS = {
     "openai": {"needs_key": True, "default_url": "https://api.openai.com"},
@@ -55,7 +55,7 @@ def resolve(host):
 #   The user sees only the answer.
 # =====================================================================================================
 
-def split_thinking(text):  # TASK 0x07.1
+def split_thinking(text):
     answer, reasoning = "", ""
     start = text.find("<think>")
     end = 0
@@ -91,22 +91,38 @@ def split_thinking(text):  # TASK 0x07.1
 # =====================================================================================================
 
 class KeyVault:
-    def __init__(self, master_key, path=None):  # TASK 0x07.2
-        # YOUR CODE HERE  (task 0x07.2)
-        raise NotImplementedError("task 0x07.2: write KeyVault.__init__ in keel/byom.py")
+    def __init__(self, master_key, path=None):
+        self.fernet = Fernet(master_key)
+        self.path = path
+        if path is not None and os.path.exists(path):
+            with open(path, encoding='utf-8') as f:
+                self.data = json.load(f)
+        else:
+            self.data = {}
 
-    def put(self, user, provider, api_key):  # TASK 0x07.2
-        # YOUR CODE HERE  (task 0x07.2)
-        raise NotImplementedError("task 0x07.2: write KeyVault.put in keel/byom.py")
+    def put(self, user, provider, api_key):
+        encrypt = self.fernet.encrypt(api_key.encode()).decode()
+        u = self.data.get(user)
+        if not u:
+            self.data[user] = {}
+        
+        self.data[user][provider] = encrypt
+        if self.path is not None:
+            with open(self.path, "w", encoding='utf-8') as f:
+                json.dump(self.data, f)
 
-    def get(self, user, provider):  # TASK 0x07.2
-        # YOUR CODE HERE  (task 0x07.2)
-        raise NotImplementedError("task 0x07.2: write KeyVault.get in keel/byom.py")
+    def get(self, user, provider):
+        u = self.data.get(user, {}).get(provider)
+        if u is None :
+            return None
+        return self.fernet.decrypt(u.encode()).decode()
 
-    def masked(self, user, provider):  # TASK 0x07.2
-        # YOUR CODE HERE  (task 0x07.2)
-        raise NotImplementedError("task 0x07.2: write KeyVault.masked in keel/byom.py")
-
+    def masked(self, user, provider):
+        key = self.get(user, provider)
+        if key:
+            return "****" + key[-4:]
+        else:
+            return None
 
 # =====================================================================================================
 # TASK 3 — never let a user point your server at your own network (SSRF)
