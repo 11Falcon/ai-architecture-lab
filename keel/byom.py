@@ -139,10 +139,46 @@ class KeyVault:
 #   hosted False = the app runs on the user's own machine next to their Ollama: only the URL-shape rules apply.
 # =====================================================================================================
 
-def validate_endpoint(url, hosted, resolve=resolve):  # TASK 0x07.3
-    # YOUR CODE HERE  (task 0x07.3)
-    raise NotImplementedError("task 0x07.3: write validate_endpoint in keel/byom.py")
+def validate_endpoint(url, hosted, resolve=resolve):
+    parts = urlsplit(url.strip())
+    scheme = parts.scheme.lower()
 
+    if scheme not in ("http", "https"):
+        raise ValueError(f"scheme must be http or https, got {scheme !r}")
+
+    host = parts.hostname
+    if not host:
+        raise ValueError("URL has no host")
+
+    if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+        raise ValueError("credentials (user:password@) are not allowed in the URL")
+
+    if parts.path not in ("", "/"):
+        raise ValueError(f"path not allowed: {parts.path!r} ")
+    if parts.query or "?" in url:
+        raise ValueError("query string not allowed")
+
+    port = parts.port
+
+    if hosted:
+        if scheme != "https":
+            raise ValueError("hosted endpoints must use https")
+        try:
+            ips = list(resolve(host))
+        except Exception as e:
+            raise ValueError(f"host {host!r} does not resolve") from e
+        if not ips:
+            raise ValueError(f"host {host !r} does not resolve")
+        for ip in ips:
+            try:
+                addr = ipaddress.ip_address(ip)
+            except ValueError:
+                raise ValueError(f"resolver returned an invalid address: {ip!r}")
+            if not addr.is_global:
+                raise ValueError(f"host {host !r} resolve to non-public address {ip}")
+
+    shown_host = f"[{host}]" if ":" in host else host
+    return f"{scheme}://{shown_host}" + (f":{port}" if port is not None else "")
 
 # =====================================================================================================
 # TASK 4 — each user's model
