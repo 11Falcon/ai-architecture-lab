@@ -209,9 +209,43 @@ class UserModels:
         self.transport_factory = transport_factory
         self.choices = {}    # user -> {"provider", "model", "base_url"}
 
-    def save(self, user, settings):  # TASK 0x07.4
-        # YOUR CODE HERE  (task 0x07.4)
-        raise NotImplementedError("task 0x07.4: write UserModels.save in keel/byom.py")
+    def save(self, user, settings):
+        errors = []
+
+        provider = settings.get("provider", None)
+        if provider not in KINDS:
+            errors.append(f"provider: Unsupported provider {provider!r}")
+
+        model = settings.get("model") 
+        if not model:
+            errors.append(f"model: a model name is required")
+
+        api_key = settings.get("api_key") or None
+        url = None
+
+        if provider in KINDS:
+            base_url = settings.get("base_url", None) or KINDS[provider]["default_url"]
+            try:
+                url = validate_endpoint(base_url, self.hosted, self.resolve)
+            except Exception as e:
+                errors.append(f"base_url: {e}")
+
+            needs_key = KINDS[provider].get("needs_key", False)
+
+            if needs_key and not api_key and not self.vault.get(user, provider):
+                errors.append("api_key: This provider needs an API key")
+
+        if errors:
+            raise SettingsError(errors)
+
+        if api_key:
+            self.vault.put(self.user, provider, api_key)
+        self.choices[user] = {
+            "provider": provider,
+            "model": model,
+            "base_url": url,
+        }
+        return self.view(user)
 
     def view(self, user):  # TASK 0x07.4
         # YOUR CODE HERE  (task 0x07.4)
