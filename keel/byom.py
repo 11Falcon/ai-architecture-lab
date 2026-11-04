@@ -248,8 +248,15 @@ class UserModels:
         return self.view(user)
 
     def view(self, user):  # TASK 0x07.4
-        # YOUR CODE HERE  (task 0x07.4)
-        raise NotImplementedError("task 0x07.4: write UserModels.view in keel/byom.py")
+        """view(user) -> {"provider", "model", "base_url", "api_key": vault.masked(user, provider)}, or None"""
+        info = self.choices.get(user)
+        if info is not None:
+            return {
+                **info,
+                "api_key": self.vault.masked(user, info["provider"])
+            }
+        return None
+
 
     def gateway_for(self, user):  # TASK 0x07.4
         # YOUR CODE HERE  (task 0x07.4)
