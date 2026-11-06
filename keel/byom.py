@@ -239,7 +239,7 @@ class UserModels:
             raise SettingsError(errors)
 
         if api_key:
-            self.vault.put(self.user, provider, api_key)
+            self.vault.put(user, provider, api_key)
         self.choices[user] = {
             "provider": provider,
             "model": model,
@@ -247,7 +247,7 @@ class UserModels:
         }
         return self.view(user)
 
-    def view(self, user):  # TASK 0x07.4
+    def view(self, user):  
         """view(user) -> {"provider", "model", "base_url", "api_key": vault.masked(user, provider)}, or None"""
         info = self.choices.get(user)
         if info is not None:
@@ -258,6 +258,15 @@ class UserModels:
         return None
 
 
-    def gateway_for(self, user):  # TASK 0x07.4
-        # YOUR CODE HERE  (task 0x07.4)
-        raise NotImplementedError("task 0x07.4: write UserModels.gateway_for in keel/byom.py")
+    def gateway_for(self, user): 
+        settings = self.choices.get(user)
+        if settings is None:
+            raise LookupError("choose a model in the settings first")
+        provider = settings.get("provider")
+        model = settings.get("model")
+        base_url = settings.get("base_url")
+        vault = self.vault.get(user, provider)
+        providers = {"byom": Provider("byom", ADAPTERS[provider](), vault)}
+        routes    = {"default": [("byom", model)]}
+        transport = self.transport_factory({"byom": base_url});  
+        return (Gateway(providers, routes, transport, self.clock, max_attempts=2), 'default')

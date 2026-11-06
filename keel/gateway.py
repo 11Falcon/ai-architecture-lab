@@ -113,6 +113,7 @@ class Gateway:
                 resp.provider = provider_name
                 return resp
             except LLMError as e:
+                print(f"Provider {provider_name} failed: {e}")
                 remember_error.append(e)
         raise remember_error[-1]
 
