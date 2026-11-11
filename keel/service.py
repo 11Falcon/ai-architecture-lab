@@ -52,9 +52,22 @@ class Assistant:
     def __init__(self, models, index, backends, tenants):
         self.models, self.index, self.backends, self.tenants = models, index, backends, dict(tenants)
 
-    def ask(self, user, question):  # TASK 0x09.1
-        # YOUR CODE HERE  (task 0x09.1)
-        raise NotImplementedError("task 0x09.1: write Assistant.ask in keel/service.py")
+    def ask(self, user, question): 
+        gateway, alias = self.models.gateway_for(user)
+        tenant = self.tenants[user]
+        docs = self.index.search(question, tenant)
+        context = build_context(docs, 1500)
+        tools = {"get_order_status": order_tool(self.backends, tenant)}
+        text, _ = run_agent(gateway, alias, [Message("user", f"{context}\n\nQuestion: {question}")], tools, system=SYSTEM)
+        answer = split_thinking(text)[0]
+        given = [d.id for d in docs]
+        sources = [i for i in re.findall(f"\[doc:([^\]]+)\]", answer.text) if i in given]
+        provider, model = self.models.view(user)
+        return {"answer": answer,
+                "sources": sources,
+                "provider": provider,
+                "model": model}
+
 
 
 # =====================================================================================================
@@ -84,7 +97,18 @@ class Service:
         self._server = None
 
     def handle(self, method, path, headers, body):  # TASK 0x09.2
-        # YOUR CODE HERE  (task 0x09.2)
+        if method == "GET":
+            if path.strip() == "/":
+                return (200, {"content-type": "text/html; charset=utf-8"}, PAGE )
+            if path.strip() == "/healthz":
+                return (200, {"content-type": "application/json"}, body)
+            if path.strip() == "/metrics":
+                return (200, {"content-type": "text/plain", self.metrics.render()})
+            if path.startswith("/api/"):
+                headers = {k.lower(): v for k, v in headers.items()}
+                parts = headers.get("authorization", "").split()
+            
+            
         raise NotImplementedError("task 0x09.2: write Service.handle in keel/service.py")
 
     def serve(self, host="127.0.0.1", port=0):
