@@ -3,3 +3,4 @@ __pycache__/
 .progress.json
 .venv/
 *vault*.json
+deploy/.env

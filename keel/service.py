@@ -61,8 +61,9 @@ class Assistant:
         text, _ = run_agent(gateway, alias, [Message("user", f"{context}\n\nQuestion: {question}")], tools, system=SYSTEM)
         answer = split_thinking(text)[0]
         given = [d.id for d in docs]
-        sources = [i for i in re.findall(f"\[doc:([^\]]+)\]", answer.text) if i in given]
-        provider, model = self.models.view(user)
+        sources = [i for i in re.findall(r"\[doc:([^\]]+)\]", answer) if i in given]
+        choice = self.models.view(user)
+        provider, model = choice["provider"], choice["model"]
         return {"answer": answer,
                 "sources": sources,
                 "provider": provider,
@@ -97,19 +98,76 @@ class Service:
         self._server = None
 
     def handle(self, method, path, headers, body):  # TASK 0x09.2
-        if method == "GET":
-            if path.strip() == "/":
-                return (200, {"content-type": "text/html; charset=utf-8"}, PAGE )
-            if path.strip() == "/healthz":
-                return (200, {"content-type": "application/json"}, body)
-            if path.strip() == "/metrics":
-                return (200, {"content-type": "text/plain", self.metrics.render()})
-            if path.startswith("/api/"):
-                headers = {k.lower(): v for k, v in headers.items()}
-                parts = headers.get("authorization", "").split()
-            
-            
-        raise NotImplementedError("task 0x09.2: write Service.handle in keel/service.py")
+        status, resp_headers, resp_body, user = self._route(method.upper(), path, headers, body)
+        label = path if path in ROUTES else "other"
+        self.metrics.inc("requests_total", path=label, status=str(status))
+        self.log(log_line("request", method=method, path=label, status=status, user=user))
+        return status, resp_headers, resp_body
+
+    def _route(self, method, path, headers, body):
+        def respond(status, data, user=None):
+            return status, {"content-type": "application/json"}, json.dumps(data).encode("utf-8"), user
+
+        if path not in ROUTES:
+            return respond(404, {'error': 'not found'})
+        if method not in ROUTES[path]:
+            return respond(405, {"error": "method not allowed"})
+
+        if path == "/":
+            return 200, {"content-type": "text/html; charset=utf-8"}, PAGE, None
+        if path == "/healthz":
+            return respond(200, {"status": 'ok'})
+        if path == "/metrics":
+            return 200, {"content-type": "text/plain"}, self.metrics.render().encode("utf-8"), None
+
+        # evething left is /api/...: who is asking?:
+
+        headers = {k.lower(): v for k, v in headers.items()}
+        parts = headers.get("authorization", "").split()
+        if len(parts) != 2 or parts[0].lower() != "bearer":
+            return respond(401, {"error": "invalid API key"})
+        user = self.keys.user_for(parts[1])
+        if user is None:
+            return respond(401, {"error": "invalid API key"})
+
+        # settings:
+        if path == "/api/settings":
+            if method == "GET":
+                view = self.models.view(user)
+                if view is None:
+                    return respond(404, {"error": "no model chosen yet"}, user)
+                return respond(200, view, user)
+            try:
+                settings = json.loads(body)
+            except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+                return respond(400, {"error": "invalid JSON"}, user)
+
+            if not isinstance(settings, dict):
+                return respond(400, {"error": "body must be a JSON object"}, user)
+            try:
+                return respond(200, self.models.save(user, settings), user)
+            except SettingsError as e:
+                return respond(400, {"errors": e.errors}, user)
+
+        # chat
+        if not self.limiter.allow(user):
+            return respond(429, {"error": "rate limited"}, user)
+        try:
+            payload = json.loads(body)
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+            return respond(400, {"error": "invalid JSON"}, user)
+        message = payload.get("message") if isinstance(payload, dict) else None
+        if not isinstance(message, str) or not message.strip():
+            return respond(400, {"error": "message must be a non-empty string"}, user)
+        start = time.perf_counter()
+        try:
+            out = self.assistant.ask(user, message)
+        except LookupError:
+            return respond(409, {"error": "choose a model in the settings first"}, user)
+        except (LLMError, RuntimeError):
+            return respond(502, {"error": "model call failed"}, user)
+        self.metrics.observe("chat_latency_seconds", time.perf_counter() - start)
+        return respond(200, out, user)    
 
     def serve(self, host="127.0.0.1", port=0):
         from keel.api import serve
